@@ -1,3 +1,29 @@
+# DiffTraceRL
+
+Entropy-guided trace supervision for diffusion language models on code reasoning.
+
+> **Built on [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)**, the TraceRL framework and TraDo models by Wang et al. (arXiv:2509.06949, ICLR 2026).
+> Everything under **"Original dLLM-RL README"** below is the upstream documentation; "we" there refers to the original authors.
+> This repository adds a critic-based RL pipeline for code tasks on top of that framework.
+
+## What I added
+
+- **Critic RL pipeline for TraDo:** `rl_trado_critic.py`, `trado_critic_utils.py`, and the `configs/rl_trado_critic_*.yaml` configs
+- **Entropy-based masking trajectories:** `data/build_entropy_masking_trajectories.py` scores code tokens by GPT-2 entropy and turns that into an unmasking order used as expert trajectories
+- **Code dataset preparation:** `data/download_raw_code_dataset.py` and `data/prepare_critic_code_data.py` for MBPP, HumanEval and CodeContests
+- **Setup and launch tooling:** `scripts/setup_linux_training_env.sh`, `scripts/check_linux_training_env.py`, automatic DeepSpeed config selection by GPU count, a preflight-only mode, and Windows CPU checks (`test_critic_windows.py`)
+
+## Status
+
+The pipeline runs through preflight and a 1-step smoke run on MBPP. Full training runs and results are not done yet.
+
+See [README_critic.md](README_critic.md) for the step-by-step guide.
+
+---
+
+# Original dLLM-RL README
+
+
 <div align="center">
   <br>
   <img src="assets/logo.png" width="200">
