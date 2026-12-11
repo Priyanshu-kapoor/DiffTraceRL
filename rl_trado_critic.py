@@ -137,7 +137,7 @@ def is_placeholder_model_ref(value: str | None) -> bool:
     if value is None:
         return True
     text = str(value).strip()
-    return text == "" or text == "/abs/path/of/model" or "abs/path/of/model" in text
+    return text == "" or "abs/path/of/model" in text or text.startswith("/abs/path/")
 
 
 def visible_gpu_count() -> int:
@@ -278,29 +278,48 @@ def build_repo_dataset_entry(item: dict) -> dict:
 
 def ensure_repo_dataset(config) -> None:
     """
-    Materialize a repo-local dataset JSON from the normalized root-level JSONL.
+    Materialize repo-local dataset JSON files from the normalized JSONL files.
 
     The existing sampler only knows how to read `../data/<dataset>.json` from
     inside `sample/`. Rather than changing that code, we create the expected
     JSON file(s) here for the new critic pipeline only.
+
+    The train file is built from `critic.normalized_data_path`. The eval file is
+    built from `critic.eval_normalized_data_path` when set. Earlier versions
+    wrote the *training* tasks into the eval file as well, so in-loop
+    evaluation silently measured accuracy on training tasks.
     """
-    source_path = normalized_data_path(config)
-    items = load_jsonl(source_path)
+    import json
 
-    dataset = [build_repo_dataset_entry(item) for item in items]
-    dataset.sort(key=lambda item: item["task_id"])
-
-    dataset_names = {
-        str(config.dataset.train_dataset),
-        str(config.evaluation.eval_dataset),
-    }
-    for name in dataset_names:
+    def materialize(source_path: Path, name: str) -> None:
+        items = load_jsonl(source_path)
+        dataset = [build_repo_dataset_entry(item) for item in items]
+        dataset.sort(key=lambda item: item["task_id"])
         target_path = REPO_ROOT / "data" / f"{name}.json"
         target_path.parent.mkdir(parents=True, exist_ok=True)
         with target_path.open("w", encoding="utf-8") as handle:
-            import json
-
             json.dump(dataset, handle, indent=2, ensure_ascii=False)
+        print(f"[critic-pipeline] wrote {len(dataset)} tasks -> data/{name}.json")
+
+    train_name = str(config.dataset.train_dataset)
+    eval_name = str(config.evaluation.eval_dataset)
+    materialize(normalized_data_path(config), train_name)
+
+    if eval_name == train_name:
+        print("[critic-pipeline] WARNING: evaluation.eval_dataset == dataset.train_dataset; eval is in-distribution")
+        return
+
+    eval_path_str = config.critic.get("eval_normalized_data_path")
+    if eval_path_str:
+        eval_path = resolve_from_repo(str(eval_path_str))
+        if not eval_path.exists():
+            raise ValueError(f"critic.eval_normalized_data_path does not exist: {eval_path}")
+        materialize(eval_path, eval_name)
+    elif not (REPO_ROOT / "data" / f"{eval_name}.json").exists():
+        raise ValueError(
+            f"No source for eval dataset '{eval_name}'. Set critic.eval_normalized_data_path "
+            "(e.g. ../../data/mbpp_critic_eval.jsonl built with --split test)."
+        )
 
 
 def init_value_model(config, epoch: int) -> None:

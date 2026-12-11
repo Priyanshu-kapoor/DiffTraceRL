@@ -63,7 +63,10 @@ def _get_critic_model(base_llm_class, critic_head_prefix="critic_head"):
             mask = visible_tail_mask.to(tail_hidden.device).unsqueeze(-1).to(tail_hidden.dtype)
             denom = mask.sum(dim=1).clamp(min=1.0)
             pooled = (tail_hidden * mask).sum(dim=1) / denom
-            return getattr(self, self.critic_head_prefix)(pooled).squeeze(-1)
+            head = getattr(self, self.critic_head_prefix)
+            # The head may be kept in fp32 during training (see
+            # train_trado_critic.py) while the backbone runs in bf16.
+            return head(pooled.to(head.weight.dtype)).squeeze(-1)
 
     return CriticModel
 

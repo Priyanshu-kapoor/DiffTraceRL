@@ -38,14 +38,18 @@ import subprocess
 from pathlib import Path
 from omegaconf import OmegaConf
 
+REPO_ROOT = Path(__file__).resolve().parent
+
 
 def run_python(script, config_path, extra_args=None):
-    """Run a pipeline subprocess exactly like rl_trado_critic.py does."""
-    cmd = [sys.executable, script, f"config={config_path}"]
+    """Run a pipeline subprocess with cwd set to the script's subdirectory."""
+    script_path = Path(script)
+    cwd = (REPO_ROOT / script_path.parent).resolve()
+    cmd = [sys.executable, script_path.name, f"config={config_path}"]
     if extra_args:
         cmd.extend(extra_args)
-    print(f"\n{'='*70}\nRunning: {' '.join(cmd)}\n{'='*70}")
-    result = subprocess.run(cmd)
+    print(f"\n{'='*70}\nRunning: {' '.join(cmd)}  (cwd={cwd})\n{'='*70}")
+    result = subprocess.run(cmd, cwd=cwd)
     if result.returncode != 0:
         print(f"ERROR: {script} exited with code {result.returncode}")
         sys.exit(1)

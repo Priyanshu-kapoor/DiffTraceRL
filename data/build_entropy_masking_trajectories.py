@@ -65,6 +65,11 @@ def get_token_entropy(tokenizer, model, text: str) -> tuple[list[int] | None, li
     input_ids = inputs["input_ids"]
     if input_ids.shape[1] < 2:
         return None, None
+    max_positions = getattr(model.config, "n_positions", None) or getattr(model.config, "max_position_embeddings", None)
+    if max_positions is not None and input_ids.shape[1] > max_positions:
+        # GPT-2 has a 1024-token context; longer solutions (some CodeContests
+        # tasks) would crash the forward pass, so skip them explicitly.
+        return None, None
 
     with torch.no_grad():
         outputs = model(**inputs)
@@ -104,11 +109,13 @@ def main() -> None:
 
     source_items = load_jsonl(Path(args.input_jsonl).resolve())
     output_items = []
+    skipped: list[str] = []
 
     for item in source_items:
         code_text = item[args.text_field]
         tokens, entropy = get_token_entropy(tokenizer, model, code_text)
         if tokens is None:
+            skipped.append(str(item["task_id"]))
             continue
 
         steps = build_steps(tokens, entropy, args.step_ratio)
@@ -136,6 +143,11 @@ def main() -> None:
     write_jsonl(output_path, output_items)
 
     print(f"Built {len(output_items)} masking trajectories")
+    if skipped:
+        print(
+            f"Skipped {len(skipped)} tasks (too short or longer than the scorer's context): {skipped[:10]}. "
+            "Filter them out of the normalized JSONL too; the expert-cache builder requires matching task_ids."
+        )
     print(f"Saved to {output_path}")
 
 

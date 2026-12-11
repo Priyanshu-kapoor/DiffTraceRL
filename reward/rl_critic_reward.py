@@ -174,10 +174,20 @@ def main():
             reward_by_step[step_id] = current_score - previous_score
             previous_score = current_score
 
+        # Spread each step's score delta evenly over the tokens revealed at
+        # that step, so the per-token rewards sum exactly to the telescoped
+        # trajectory return (= critic score of the full response). Previously
+        # every token got the full step delta, so the token sum depended on
+        # how many tokens each step revealed.
+        tokens_per_step = defaultdict(int)
+        for token_index, step_id in enumerate(step_map):
+            if bool(valid_resp[token_index]):
+                tokens_per_step[step_id] += 1
+
         token_rewards = []
         for token_index, step_id in enumerate(step_map):
             if bool(valid_resp[token_index]):
-                token_rewards.append(float(reward_by_step.get(step_id, 0.0)))
+                token_rewards.append(float(reward_by_step.get(step_id, 0.0)) / tokens_per_step[step_id])
             else:
                 token_rewards.append(0.0)
 
@@ -196,14 +206,22 @@ def main():
     final_data = []
     for sample_index, sample in enumerate(flat_samples):
         token_rewards = raw_token_rewards[sample_index]
-        token_sum = sum(token_rewards)
         target_return = normalized_returns[sample_index]
+        valid_count = int(input_ids[sample_index, start_pos:].ne(pad_id).sum())
 
-        if token_sum == 0 or target_return == 0:
+        # Shift (not rescale) the dense rewards so they sum to the group
+        # z-scored return. The old multiplicative rescale divided by the raw
+        # token sum, which can be ~0 or have the opposite sign of the target,
+        # producing exploding or sign-flipped per-token rewards.
+        if valid_count == 0:
             scaled_rewards = [0.0 for _ in token_rewards]
         else:
-            scale = target_return / token_sum
-            scaled_rewards = [float(value * scale) for value in token_rewards]
+            offset = (target_return - trajectory_returns[sample_index]) / valid_count
+            valid_resp = input_ids[sample_index, start_pos:].ne(pad_id)
+            scaled_rewards = [
+                float(value + offset) if bool(valid_resp[i]) else 0.0
+                for i, value in enumerate(token_rewards)
+            ]
 
         final_data.append(
             {

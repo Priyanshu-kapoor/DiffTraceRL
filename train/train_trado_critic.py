@@ -232,6 +232,10 @@ def main():
         for name, param in model.named_parameters():
             param.requires_grad = name.startswith("critic_head")
 
+    # Train the small linear head in fp32: with a bf16 checkpoint, lr=1e-4
+    # AdamW updates are near bf16 resolution and can be rounded away.
+    model.critic_head.float()
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = model.to(device)
     model.train()

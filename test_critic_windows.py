@@ -6,12 +6,12 @@ generation) on CPU with a tiny randomly-initialised SDAR model.  The vLLM
 rollout and the DeepSpeed policy/value trainers are bypassed because they
 are Linux-only; synthetic rollout data stands in for them.
 
-Prerequisite (must exist before running):
-    ai-project/data/mbpp_critic.jsonl
-    ai-project/data/mbpp_masking_trajectories.jsonl
+Data: uses $DIFFTRACE_DATA_ROOT or <workspace>/data if they contain
+mbpp_critic.jsonl + mbpp_masking_trajectories.jsonl, otherwise the 3-task
+fixtures bundled in tests/fixtures/ (so it runs from a clean clone).
+Works on Linux, macOS and Windows; needs one download of the GPT-2 tokenizer.
 
 Usage:
-    cd repos/dLLM-RL
     python test_critic_windows.py
 
 Cleanup: the script removes its own artefacts (smoke_*) when it finishes.
@@ -32,7 +32,22 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 _KEEP_ARTIFACTS = "--keep" in sys.argv
 
 REPO_ROOT = Path(__file__).resolve().parent
-DATA_ROOT = REPO_ROOT.parent.parent / "data"
+
+
+def _pick_data_root() -> Path:
+    """DIFFTRACE_DATA_ROOT > <workspace>/data > bundled 3-task fixtures."""
+    candidates = []
+    if os.environ.get("DIFFTRACE_DATA_ROOT"):
+        candidates.append(Path(os.environ["DIFFTRACE_DATA_ROOT"]))
+    candidates.append(REPO_ROOT.parent.parent / "data")
+    candidates.append(REPO_ROOT / "tests" / "fixtures")
+    for root in candidates:
+        if (root / "mbpp_critic.jsonl").exists() and (root / "mbpp_masking_trajectories.jsonl").exists():
+            return root
+    return candidates[-1]
+
+
+DATA_ROOT = _pick_data_root()
 
 SMOKE_MODEL_DIR = REPO_ROOT / "smoke_model_windows"
 SMOKE_DATA_DIR  = REPO_ROOT / "smoke_data_windows"
@@ -95,6 +110,7 @@ def run_script(subdir: str, script: str, config_path: Path, **overrides) -> None
 # =============================================================================
 
 section("0. Checking prerequisites")
+info(f"Data root: {DATA_ROOT}")
 
 for p in [DATA_ROOT / "mbpp_critic.jsonl",
           DATA_ROOT / "mbpp_masking_trajectories.jsonl"]:
@@ -355,7 +371,7 @@ ok(f"Sample rewards (first 5 tokens): {first['reward'][:5]}")
 
 section("ALL TESTS PASSED")
 print("""
-  The full critic pipeline ran successfully on this Windows machine:
+  The full critic pipeline ran successfully on this machine (CPU):
     1. Expert cache building     OK
     2. Synthetic rollout data    OK  (bypasses vLLM)
     3. Critic model init         OK
@@ -363,8 +379,7 @@ print("""
     5. Reward generation         OK
 
   The Linux training pipeline (rollout + policy/value train with DeepSpeed)
-  must still be tested on the professor's machine, but all NEW critic code
-  has been validated here.
+  needs a GPU machine, but all NEW critic code has been validated here.
 """)
 
 if _KEEP_ARTIFACTS:

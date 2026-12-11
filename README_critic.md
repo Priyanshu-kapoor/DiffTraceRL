@@ -94,7 +94,8 @@ ai-project/
     mbpp_dataset/
     humaneval_dataset/
     codecontests_dataset/
-    mbpp_critic.jsonl
+    mbpp_critic_train.jsonl      # MBPP train split (374 tasks), used for RL
+    mbpp_critic_eval.jsonl       # MBPP test split (500 tasks), held out for eval
     humaneval_critic.jsonl
     codecontests_pilot_1000_critic.jsonl
     mbpp_masking_trajectories.jsonl
@@ -133,15 +134,23 @@ python data/download_raw_code_dataset.py --dataset codecontests
 ## 3. Prepare normalized critic-source JSONL
 
 ```bash
-python data/prepare_critic_code_data.py --dataset mbpp
+python data/prepare_critic_code_data.py --dataset mbpp --split train   # -> mbpp_critic_train.jsonl
+python data/prepare_critic_code_data.py --dataset mbpp --split test    # -> mbpp_critic_eval.jsonl (held out)
 python data/prepare_critic_code_data.py --dataset humaneval
 python data/prepare_critic_code_data.py --dataset codecontests --pilot-size 1000
 ```
 
 ## 4. Build GPT-2 masking trajectories
 
+Trajectories are only needed for the training tasks. Rebuild them whenever the
+normalized `question` text changes (the expert-cache builder checks that the
+questions match exactly).
+
+Note: the HumanEval and CodeContests configs train and evaluate on the same
+tasks (no separate split is built), so their eval numbers are in-distribution.
+
 ```bash
-python data/build_entropy_masking_trajectories.py --input-jsonl ../../data/mbpp_critic.jsonl --output-jsonl ../../data/mbpp_masking_trajectories.jsonl
+python data/build_entropy_masking_trajectories.py --input-jsonl ../../data/mbpp_critic_train.jsonl --output-jsonl ../../data/mbpp_masking_trajectories.jsonl
 python data/build_entropy_masking_trajectories.py --input-jsonl ../../data/humaneval_critic.jsonl --output-jsonl ../../data/humaneval_masking_trajectories.jsonl
 python data/build_entropy_masking_trajectories.py --input-jsonl ../../data/codecontests_pilot_1000_critic.jsonl --output-jsonl ../../data/codecontests_pilot_1000_masking_trajectories.jsonl
 ```
@@ -185,9 +194,10 @@ huggingface-cli download Gen-Verse/TraDo-4B-Instruct \
 
 # 3. datasets
 python data/download_raw_code_dataset.py --dataset mbpp
-python data/prepare_critic_code_data.py --dataset mbpp
+python data/prepare_critic_code_data.py --dataset mbpp --split train
+python data/prepare_critic_code_data.py --dataset mbpp --split test
 python data/build_entropy_masking_trajectories.py \
-    --input-jsonl ../../data/mbpp_critic.jsonl \
+    --input-jsonl ../../data/mbpp_critic_train.jsonl \
     --output-jsonl ../../data/mbpp_masking_trajectories.jsonl
 
 # 4. preflight

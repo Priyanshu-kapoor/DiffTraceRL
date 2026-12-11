@@ -8,3 +8,7 @@ rl_trado_critic_codecontests_with_value/
 rl_trado_critic_mbpp_smoke/
 smoke_model_windows/
 smoke_test_windows/
+smoke_data_windows/
+data/*_critic_train.json
+data/*_critic_eval.json
+data/*_rl_data.json

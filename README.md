@@ -1,23 +1,114 @@
 # DiffTraceRL
 
-Entropy-guided trace supervision for diffusion language models on code reasoning.
+**Can a diffusion LLM learn *in what order* to write code?** DiffTraceRL trains a critic that tells expert unmasking trajectories apart from the policy's own, and uses it as a dense, per-step reward for RL on TraDo, a block-diffusion code model.
 
-> **Built on [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)**, the TraceRL framework and TraDo models by Wang et al. (arXiv:2509.06949, ICLR 2026).
-> Everything under **"Original dLLM-RL README"** below is the upstream documentation; "we" there refers to the original authors.
-> This repository adds a critic-based RL pipeline for code tasks on top of that framework.
+![Expert unmasking order for an MBPP task](assets/difftrace_reveal.png)
 
-## What I added
+*Expert trajectory for MBPP task 602 (real data from `tests/fixtures/`). GPT-2 scores each token of the reference solution by next-token entropy, and the "expert" reveals low-entropy, structural tokens first (`def`, `return`, indentation) and the hard-to-predict names and literals last.*
 
-- **Critic RL pipeline for TraDo:** `rl_trado_critic.py`, `trado_critic_utils.py`, and the `configs/rl_trado_critic_*.yaml` configs
-- **Entropy-based masking trajectories:** `data/build_entropy_masking_trajectories.py` scores code tokens by GPT-2 entropy and turns that into an unmasking order used as expert trajectories
-- **Code dataset preparation:** `data/download_raw_code_dataset.py` and `data/prepare_critic_code_data.py` for MBPP, HumanEval and CodeContests
-- **Setup and launch tooling:** `scripts/setup_linux_training_env.sh`, `scripts/check_linux_training_env.py`, automatic DeepSpeed config selection by GPU count, a preflight-only mode, and Windows CPU checks (`test_critic_windows.py`)
+> **Built on [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)**, the TraceRL framework and TraDo models by Wang et al. (arXiv:2509.06949). Everything under "Original dLLM-RL README" below is the upstream documentation; "we" there means the original authors. This repo adds the critic pipeline described here.
 
-## Status
+## How it works
 
-The pipeline runs through preflight and a 1-step smoke run on MBPP. Full training runs and results are not done yet.
+```mermaid
+flowchart LR
+    A[MBPP / HumanEval / CodeContests<br/>reference solutions] --> B[GPT-2 token entropy<br/>build_entropy_masking_trajectories.py]
+    B --> C[Expert unmasking order<br/>mapped onto TraDo tokens]
+    D[TraDo policy rollouts<br/>+ their real unmasking order] --> E
+    C --> E[Critic: expert vs policy<br/>on every partial-reveal state]
+    E --> F[Dense reward = change in<br/>critic score per reveal step]
+    F --> G[TraceRL value + policy update]
+    G --> D
+```
 
-See [README_critic.md](README_critic.md) for the step-by-step guide.
+1. **Expert trajectories.** For each reference solution, GPT-2 next-token entropy ranks the tokens, which are grouped into about 5 reveal steps, easiest first. Character offsets carry this order from GPT-2 tokens onto TraDo tokens.
+2. **Critic.** A linear head on the (frozen) policy backbone is trained GAIL-style: label 1 for partial states from expert trajectories, 0 for partial states from policy rollouts, with a FIFO replay buffer.
+3. **Dense reward.** Each policy rollout is replayed step by step. The reward for a step is the change in critic score, spread over the tokens revealed at that step and shifted so each response's total equals its group-normalized return.
+4. **RL.** The rewards feed the existing TraceRL value model and policy update.
+
+## Results (MBPP, held-out test split)
+
+pass@1 on the 500-task MBPP test split, 8 samples per task, 512 new tokens:
+
+| Model | pass@1 |
+|---|---|
+| TraDo-4B-Instruct (base) | **52.3%** |
+| + TraceRL with critic reward | 50.7% |
+| + TraceRL with execution reward only (epoch 10) | 50.9% |
+
+**Honest reading: neither RL run beats the base model yet.** These runs used rewards from the older code executor, whose timeout could kill correct solutions under load. That bug is now fixed (`reward/rl_execute.py`), and the runs have not been repeated. These numbers were measured before the launcher's eval-file leak (below) was fixed, so they should be rechecked by confirming that `data/mbpp_critic_eval.json` holds the 500 test tasks.
+
+### What we found and fixed while auditing the pipeline
+
+- **Train/eval leakage.** Training and evaluation both read the same MBPP train file, and the critic launcher also wrote the training tasks into the eval file. MBPP is now split into `mbpp_critic_train` (374 train tasks) and `mbpp_critic_eval` (500 test tasks), and the launcher builds the eval file from its own source (`critic.eval_normalized_data_path`).
+- **Executor timeout.** The time limit started before the sandbox subprocess had finished starting, so correct code could time out. It now starts when the child reports ready.
+- **pass@1.** This is now the per-task unbiased estimator (Chen et al., 2021), not a pooled fraction of all responses.
+- **Critic reward scaling.** Dense rewards used to be rescaled by dividing by their raw sum, which can be near zero or have the opposite sign, so they could explode or flip sign. They are now shifted instead. Padding positions in vector rewards were padded with `max(reward) + 1`; they are now 0.
+- **Critic head precision.** The head now trains in fp32, because bf16 can round away 1e-4 AdamW updates.
+- **MBPP prompts** now include the test assertions, so the model knows the expected function name.
+
+### Known limitations (open research questions)
+
+- **Order mismatch.** TraDo decodes block by block from left to right (block size 4), but the entropy expert reveals easy tokens across the *whole* answer at once. The critic can tell the two apart from the *shape* of the reveal pattern, without judging the code itself. A block-aware expert order is the obvious next step.
+- **Correctness is not in the reward.** In critic mode, the training reward comes only from the critic. Execution results are computed and logged, but they are not mixed in.
+- **Length cue.** Expert answers are short reference solutions, while policy answers can run to 512 tokens, which gives the critic another shortcut.
+
+## Quick start
+
+**1. CPU smoke test (about 1 minute, no GPU).** This runs every new critic stage (expert cache, critic init, critic training, dense reward) on a tiny random model with the 3 bundled MBPP fixtures:
+
+```bash
+git clone https://github.com/Priyanshu-kapoor/DiffTraceRL.git && cd DiffTraceRL
+python -m venv .venv && source .venv/bin/activate
+pip install torch==2.6.0 torchvision==0.21.0 transformers==4.52.4 omegaconf datasets wandb termcolor accelerate
+WANDB_MODE=disabled python test_critic_windows.py   # downloads the GPT-2 tokenizer once
+```
+
+**2. Full GPU pipeline (Linux, 1-8 GPUs).** Install the full `requirements.txt`, download `Gen-Verse/TraDo-4B-Instruct`, then:
+
+```bash
+python data/download_raw_code_dataset.py --dataset mbpp
+python data/prepare_critic_code_data.py --dataset mbpp --split train
+python data/prepare_critic_code_data.py --dataset mbpp --split test
+python data/build_entropy_masking_trajectories.py \
+    --input-jsonl ../../data/mbpp_critic_train.jsonl \
+    --output-jsonl ../../data/mbpp_masking_trajectories.jsonl
+python rl_trado_critic.py config=configs/rl_trado_critic_mbpp_linux.yaml \
+    model.pretrained_model=/path/to/TraDo-4B-Instruct \
+    model.value_base_model=/path/to/TraDo-4B-Instruct \
+    experiment.preflight_only=true      # drop this flag to train
+```
+
+The step-by-step guide is in [README_critic.md](README_critic.md), evaluation and monitoring tools are in [README_eval_tools.md](README_eval_tools.md), and the code map is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## What this repo adds to dLLM-RL
+
+| File | What it does |
+|---|---|
+| `data/build_entropy_masking_trajectories.py` | GPT-2 entropy → expert reveal order |
+| `data/build_trado_expert_trajectory_cache.py` | maps the GPT-2 order onto TraDo tokens |
+| `train/init_trado_critic_model.py`, `train/train_trado_critic.py` | critic model and its training (replay buffer) |
+| `reward/rl_critic_reward.py` | per-step dense rewards from the critic |
+| `rl_trado_critic.py` | end-to-end launcher with preflight checks and automatic DeepSpeed config by GPU count |
+| `data/prepare_critic_code_data.py`, `data/download_raw_code_dataset.py` | MBPP, HumanEval and CodeContests preparation |
+| `eval_base_model.py`, `monitor_training.py`, `verify_data_split.py` | base and checkpoint evaluation, training plots, leakage check |
+| `test_critic_windows.py` | CPU smoke test (Linux, macOS, Windows) |
+
+## How it was built with Claude
+
+Priyanshu set the research direction and gave the instructions: use AR-model entropy to define expert trajectories, and learn a critic from them to supervise a diffusion LM. **Claude Code** did the rest. It made the implementation plans, wrote all of the code in this fork (data preparation, the critic, the reward, the launcher, the eval tools and the smoke test), and wrote the [ARCHITECTURE.md](ARCHITECTURE.md) handbook by reading the upstream codebase. Claude Code also brought the pipeline up on Windows (CPU) and Linux GPU clusters, debugged the OOM and executor-timeout problems, and audited the methodology (the leakage, pass@1 and reward-scaling fixes above).
+
+## Stack
+
+Python, PyTorch 2.6, Hugging Face Transformers, Accelerate + DeepSpeed ZeRO, JetEngine/vLLM-style block-diffusion sampling, TraDo-4B-Instruct, GPT-2, MBPP / HumanEval / CodeContests.
+
+## Team and credits
+
+- **Priyanshu Kapoor** (IIT Delhi): research direction and the critic pipeline
+- **Loukas Sfountouris** (teammate, minor contribution): ran the training and evaluation jobs
+- Upstream framework and models: Yinjie Wang, Ling Yang et al., [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)
+
+License: Apache-2.0 (same as upstream; see [LICENSE](LICENSE)).
 
 ---
 

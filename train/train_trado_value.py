@@ -359,7 +359,9 @@ def main():
                 if len(vec_reward_i) > L1:
                     vec_reward_i = vec_reward_i[:L1]
                 else:
-                    vec_reward_i = vec_reward_i + [max(vec_reward_i) + 1] * (L1 - len(vec_reward_i))
+                    # Pad rewards with 0 (padding tokens earn nothing). The upstream code
+                    # reused the step_map rule here and padded with max(reward) + 1.
+                    vec_reward_i = vec_reward_i + [0.0] * (L1 - len(vec_reward_i))
                 reward_scalar_list.append(vec_reward_i)
             else:
                 reward_scalar_list.append(x["reward"])
