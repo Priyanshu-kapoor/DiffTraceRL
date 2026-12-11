@@ -6,6 +6,8 @@
 
 *Expert trajectory for MBPP task 602 (real data from `tests/fixtures/`). GPT-2 scores each token of the reference solution by next-token entropy, and the "expert" reveals low-entropy, structural tokens first (`def`, `return`, indentation) and the hard-to-predict names and literals last.*
 
+**Watch the 55-second explainer:** [assets/explainer.mp4](assets/explainer.mp4)
+
 > **Built on [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)**, the TraceRL framework and TraDo models by Wang et al. (arXiv:2509.06949). Everything under "Original dLLM-RL README" below is the upstream documentation; "we" there means the original authors. This repo adds the critic pipeline described here.
 
 ## How it works
@@ -249,7 +251,7 @@ huggingface-cli download GSAI-ML/LLaDA-8B-Instruct \
 ```
 
 After downloading, point `model.pretrained_model` (and `model.value_base_model`
-when using a value model) at the local directory in your config file — or pass
+when using a value model) at the local directory in your config file, or pass
 them as CLI overrides:
 
 ```bash
@@ -261,7 +263,7 @@ python rl_trado_critic.py config=configs/rl_trado_critic_mbpp_linux.yaml \
 ### GPU requirements
 
 The code automatically selects the right DeepSpeed config based on the number of
-visible GPUs — no manual config editing is needed when switching between setups.
+visible GPUs, so no manual config editing is needed when switching between setups.
 
 | Setup | VRAM | Notes |
 |-------|------|-------|
