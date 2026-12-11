@@ -6,7 +6,7 @@
 
 *Expert trajectory for MBPP task 602 (real data from `tests/fixtures/`). GPT-2 scores each token of the reference solution by next-token entropy, and the "expert" reveals low-entropy, structural tokens first (`def`, `return`, indentation) and the hard-to-predict names and literals last.*
 
-**Watch the 55-second explainer:** [assets/explainer.mp4](assets/explainer.mp4)
+**Watch the 84-second narrated explainer:** [assets/explainer.mp4](assets/explainer.mp4)
 
 > **Built on [Gen-Verse/dLLM-RL](https://github.com/Gen-Verse/dLLM-RL)**, the TraceRL framework and TraDo models by Wang et al. (arXiv:2509.06949). Everything under "Original dLLM-RL README" below is the upstream documentation; "we" there means the original authors. This repo adds the critic pipeline described here.
 
